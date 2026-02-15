@@ -29,39 +29,50 @@ export function BookmarkManager({ userId }: { userId: string }) {
       .on(
         'postgres_changes',
         {
-          event: '*',
+          event: 'INSERT',
           schema: 'public',
           table: 'bookmarks',
         },
         (payload) => {
-          console.log('📡 Real-time event received:', payload.eventType, payload)
-          console.log('🔍 Payload user_id:', payload.new?.user_id || payload.old?.user_id)
-          console.log('🔍 Current userId:', userId)
+          console.log('📡 INSERT event received:', payload)
           
-          // Filter by user_id in the callback since filter might not work with RLS
-          const payloadUserId = payload.new?.user_id || payload.old?.user_id
-          if (payloadUserId !== userId) {
-            console.log('⏭️ Skipping - not for this user')
+          const newBookmark = payload.new as Bookmark & { user_id: string }
+          if (newBookmark.user_id !== userId) {
+            console.log('⏭️ Skipping INSERT - not for this user')
             return
           }
           
-          if (payload.eventType === 'INSERT') {
-            console.log('➕ Adding bookmark to state:', payload.new)
-            setBookmarks((current) => {
-              // Avoid duplicates - check if bookmark already exists
-              const exists = current.some(b => b.id === (payload.new as Bookmark).id)
-              if (exists) {
-                console.log('⏭️ Bookmark already in state, skipping')
-                return current
-              }
-              return [payload.new as Bookmark, ...current]
-            })
-          } else if (payload.eventType === 'DELETE') {
-            console.log('🗑️ Removing bookmark from state:', payload.old.id)
-            setBookmarks((current) =>
-              current.filter((bookmark) => bookmark.id !== payload.old.id)
-            )
+          console.log('➕ Adding bookmark to state:', newBookmark)
+          setBookmarks((current) => {
+            const exists = current.some(b => b.id === newBookmark.id)
+            if (exists) {
+              console.log('⏭️ Bookmark already in state, skipping')
+              return current
+            }
+            return [newBookmark, ...current]
+          })
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'bookmarks',
+        },
+        (payload) => {
+          console.log('📡 DELETE event received:', payload)
+          
+          const oldBookmark = payload.old as Bookmark & { user_id: string }
+          if (oldBookmark.user_id !== userId) {
+            console.log('⏭️ Skipping DELETE - not for this user')
+            return
           }
+          
+          console.log('🗑️ Removing bookmark from state:', oldBookmark.id)
+          setBookmarks((current) =>
+            current.filter((bookmark) => bookmark.id !== oldBookmark.id)
+          )
         }
       )
       .subscribe((status, err) => {
@@ -70,6 +81,7 @@ export function BookmarkManager({ userId }: { userId: string }) {
       })
 
     return () => {
+      console.log('🔌 Unsubscribing from real-time')
       supabase.removeChannel(channel)
     }
   }, [userId])
